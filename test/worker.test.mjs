@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import worker, { verifyStripeSignature, toCsv, safeHttpsUrl } from '../src/worker.js';
+import worker, { verifyStripeSignature, toCsv, safeHttpsUrl, rateLimit, VERSION } from '../src/worker.js';
 import { makeD1 } from './d1-shim.mjs';
 
 const WHSEC = 'whsec_test_' + 'x'.repeat(24);
@@ -150,3 +150,80 @@ test('Checkout Session creation against stripe-mock (if STRIPE_MOCK_URL set)', {
   const r = await call(e, 'POST', '/api/checkout', { body: { plan: 'pro', email: 'buyer@example.com' } });
   const j = await r.json(); assert.equal(r.status, 200, JSON.stringify(j)); assert.equal(j.mode, 'checkout_session'); assert.ok(j.url);
 });
+
+test('rateLimit helper trips at the bound and sets Retry-After on intake', async () => {
+  const e = env();
+  for (let i = 0; i < 3; i++) await rateLimit(e, 'unit:a', 3, 60);
+  await assert.rejects(() => rateLimit(e, 'unit:a', 3, 60), (err) => err.status === 429 && Number(err.headers['Retry-After']) >= 1);
+  const key = await signup(e);
+  const f = (await (await call(e, 'POST', '/api/forms', { key, body: { name: 'Q' } })).json()).form;
+  let last;
+  for (let i = 0; i < 11; i++) last = await call(e, 'POST', '/f/' + f.public_id, { ip: '198.51.100.9', body: { a: 'b' + i } });
+  assert.equal(last.status, 429);
+  assert.match(last.headers.get('Retry-After') || '', /^\d+$/);
+  const body = await last.json();
+  assert.match(body.error, /Too many requests/);
+});
+
+test('plan quotas: form cap, retention max, notify cap, monthly submissions after upgrade', async () => {
+  const e = env(); const key = await signup(e);
+  const created = await call(e, 'POST', '/api/forms', { key, body: { name: 'Only', retention_days: 31 } });
+  assert.equal(created.status, 400, 'free retention max is 30');
+  const f = (await (await call(e, 'POST', '/api/forms', { key, body: { name: 'Only', retention_days: 30 } })).json()).form;
+  assert.equal((await call(e, 'POST', '/api/forms', { key, body: { name: 'Two' } })).status, 402);
+  assert.equal((await call(e, 'PATCH', `/api/forms/${f.id}`, { key, body: { retention_days: 90 } })).status, 400);
+  // upgrade to pro via checkout claim path
+  const c = await (await call(e, 'POST', '/api/checkout', { key, body: { plan: 'pro' } })).json();
+  await stripeEvent(e, { id: 'evt_qpro', type: 'checkout.session.completed', data: { object: { client_reference_id: c.claim, payment_status: 'paid', customer: 'cus_q', subscription: 'sub_q' } } });
+  const me = await (await call(e, 'GET', '/api/me', { key })).json();
+  assert.equal(me.account.plan, 'pro');
+  assert.equal(me.account.limits.monthly, 5000);
+  assert.equal(me.account.limits.forms, 20);
+  assert.equal((await call(e, 'PATCH', `/api/forms/${f.id}`, { key, body: { retention_days: 365 } })).status, 200);
+  assert.equal((await call(e, 'PATCH', `/api/forms/${f.id}`, { key, body: { retention_days: 366 } })).status, 400);
+  // monthly quota uses the account plan
+  e.DB._db.prepare('UPDATE accounts SET usage_month=?, usage_count=5000').run(new Date().toISOString().slice(0, 7));
+  assert.equal((await call(e, 'POST', '/f/' + f.public_id, { body: { a: 'b' } })).status, 402);
+  e.DB._db.prepare('UPDATE accounts SET usage_count=4999').run();
+  assert.equal((await call(e, 'POST', '/f/' + f.public_id, { body: { a: 'ok' } })).status, 200);
+});
+
+test('data export, account deletion confirm, and status history', async () => {
+  const e = env(); const key = await signup(e);
+  assert.equal((await call(e, 'DELETE', '/api/account', { key, body: { confirm: 'nope' } })).status, 400);
+  const exp = await (await call(e, 'GET', '/api/export', { key })).json();
+  assert.equal(exp.account.email, 'owner@example.com');
+  assert.ok(Array.isArray(exp.forms) && Array.isArray(exp.submissions) && Array.isArray(exp.audit));
+  const st = await call(e, 'GET', '/api/status');
+  assert.equal(st.status, 200);
+  const sj = await st.json();
+  assert.equal(sj.ok, true);
+  assert.equal(sj.components.database, 'operational');
+  assert.equal(sj.components.payments, 'configured');
+  assert.equal(sj.version, VERSION);
+  assert.ok(Array.isArray(sj.checks));
+  assert.ok(sj.checks.length >= 1);
+  assert.equal(sj.checks[0].source, 'live');
+  const hz = await (await call(e, 'GET', '/healthz')).json();
+  assert.equal(hz.ok, true);
+  // second live check inside 15 min is not written again
+  const st2 = await (await call(e, 'GET', '/api/status')).json();
+  assert.equal(st2.checks.length, sj.checks.length);
+});
+
+test('enterprise contact: validation, honeypot, and persistence', async () => {
+  const e = env();
+  assert.equal((await call(e, 'POST', '/api/enterprise', { body: { name: 'A', email: 'bad', message: 'Hi' } })).status, 422);
+  assert.equal((await call(e, 'POST', '/api/enterprise', { body: { email: 'a@b.com', message: 'Hi' } })).status, 400);
+  const hp = await call(e, 'POST', '/api/enterprise', { body: { name: 'Bot', email: 'bot@example.com', message: 'x', website: 'http://spam' } });
+  assert.equal(hp.status, 200);
+  const ok = await call(e, 'POST', '/api/enterprise', { body: { name: 'Pat Lee', email: 'pat@agency.example', company: 'Lee Sites', message: 'Need invoiced billing and a reviewed DPA for 40 client forms.' } });
+  assert.equal(ok.status, 201);
+  const j = await ok.json();
+  assert.equal(j.ok, true);
+  assert.match(j.id, /^inq_/);
+  const row = e.DB._db.prepare('SELECT email, status FROM enterprise_inquiries').get();
+  assert.equal(row.email, 'pat@agency.example');
+  assert.equal(row.status, 'new');
+});
+

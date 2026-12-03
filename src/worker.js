@@ -2,6 +2,7 @@
 // Bindings: DB (D1), ASSETS (static). Vars: SITE_URL, PAYMENT_LINK_PRO, PAYMENT_LINK_AGENCY, PRICE_PRO, PRICE_AGENCY,
 // IP_SALT. Secrets: STRIPE_WEBHOOK_SECRET (required for fulfilment), STRIPE_SECRET_KEY (optional; enables API-created
 // Checkout Sessions instead of Payment Links). STRIPE_API_BASE (tests only).
+export const VERSION = '1.1.0';
 export const PLANS = {
   free:   { name: 'Free',   forms: 1,   monthly: 100,   retentionMax: 30,  targets: 1 },
   pro:    { name: 'Pro',    forms: 20,  monthly: 5000,  retentionMax: 365, targets: 5 },
@@ -24,7 +25,7 @@ const SEC_HEADERS = {
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
 };
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self' https://buy.stripe.com https://checkout.stripe.com; frame-ancestors 'none'; base-uri 'none'";
-class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+class HttpError extends Error { constructor(status, msg, headers = {}) { super(msg); this.status = status; this.headers = headers; } }
 function json(data, status = 200, extra = {}) {
   return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...SEC_HEADERS, ...extra } });
 }
@@ -38,7 +39,10 @@ export async function rateLimit(env, key, limit, windowSec) {
      ON CONFLICT(k) DO UPDATE SET n = CASE WHEN rate.reset_at <= ?3 THEN 1 ELSE rate.n + 1 END,
        reset_at = CASE WHEN rate.reset_at <= ?3 THEN ?2 ELSE rate.reset_at END RETURNING n, reset_at`
   ).bind(key, t + windowSec, t).first();
-  if (row.n > limit) throw new HttpError(429, 'Too many requests, slow down and retry after ' + (row.reset_at - t) + 's');
+  if (row.n > limit) {
+    const retry = Math.max(1, row.reset_at - t);
+    throw new HttpError(429, 'Too many requests, slow down and retry after ' + retry + 's', { 'Retry-After': String(retry) });
+  }
 }
 const clientIp = (req) => req.headers.get('CF-Connecting-IP') || '0.0.0.0';
 
@@ -278,11 +282,45 @@ export function toCsv(rows) {
   return [head.map(csvEscape).join(','), ...rows.map((r) => [r.id, new Date(r.created_at * 1000).toISOString(), ...keys.map((k) => r.data[k])].map(csvEscape).join(','))].join('\r\n') + '\r\n';
 }
 
+
+const HEALTH_DDL = `CREATE TABLE IF NOT EXISTS health_checks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, ok INTEGER NOT NULL,
+  api TEXT NOT NULL, database TEXT NOT NULL, payments TEXT NOT NULL,
+  db_ms INTEGER, source TEXT, detail TEXT)`;
+const INQUIRY_DDL = `CREATE TABLE IF NOT EXISTS enterprise_inquiries (
+  id TEXT PRIMARY KEY, at INTEGER NOT NULL, name TEXT, email TEXT, company TEXT, message TEXT, status TEXT NOT NULL DEFAULT 'new')`;
+export async function liveHealth(env) {
+  const t0 = Date.now(); let db = false;
+  try { db = !!(await env.DB.prepare('SELECT 1 AS ok').first()).ok; } catch { }
+  return { ok: db, components: { api: 'operational', database: db ? 'operational' : 'down', payments: env.STRIPE_WEBHOOK_SECRET ? 'configured' : 'not_configured' }, db_ms: Date.now() - t0, time: new Date().toISOString(), version: env.VERSION || VERSION };
+}
+async function recordHealth(env, snap, source) {
+  try {
+    await env.DB.prepare(HEALTH_DDL).run();
+    const recent = await env.DB.prepare('SELECT at FROM health_checks WHERE source=? ORDER BY id DESC LIMIT 1').bind(source).first();
+    if (recent && now() - recent.at < 900) return;
+    await env.DB.prepare('INSERT INTO health_checks (at,ok,api,database,payments,db_ms,source,detail) VALUES (?,?,?,?,?,?,?,?)')
+      .bind(now(), snap.ok ? 1 : 0, snap.components.api, snap.components.database, snap.components.payments, snap.db_ms, source, null).run();
+    await env.DB.prepare('DELETE FROM health_checks WHERE at < ?').bind(now() - 90 * 86400).run();
+  } catch (e) { log({ ev: 'health_record_error', msg: String(e).slice(0, 200) }); }
+}
+
 async function api(req, env, ctx, url) {
   const p = url.pathname, m = req.method, ip = clientIp(req);
-  if (p === '/api/health' || p === '/healthz') {
-    const t0 = Date.now(); let db = false; try { db = !!(await env.DB.prepare('SELECT 1 AS ok').first()).ok; } catch { }
-    return json({ ok: db, components: { api: 'operational', database: db ? 'operational' : 'down', payments: env.STRIPE_WEBHOOK_SECRET ? 'configured' : 'not_configured' }, db_ms: Date.now() - t0, time: new Date().toISOString(), version: env.VERSION || 'dev' }, db ? 200 : 503);
+  if (p === '/api/health' || p === '/healthz' || p === '/api/status') {
+    const snap = await liveHealth(env);
+    // Await the snapshot write so /api/status can include it. Cheap (debounced to 15 minutes).
+    await recordHealth(env, snap, 'live');
+    if (p === '/api/status') {
+      let checks = [];
+      try {
+        await env.DB.prepare(HEALTH_DDL).run();
+        const r = await env.DB.prepare('SELECT at, ok, api, database, payments, db_ms, source FROM health_checks ORDER BY id DESC LIMIT 60').all();
+        checks = (r.results || []).map((x) => ({ at: x.at, at_iso: new Date(x.at * 1000).toISOString(), ok: !!x.ok, components: { api: x.api, database: x.database, payments: x.payments }, db_ms: x.db_ms, source: x.source }));
+      } catch { }
+      return json({ ...snap, checks, note: 'Component checks only. We do not publish an uptime percentage or offer an SLA.' }, snap.ok ? 200 : 503);
+    }
+    return json(snap, snap.ok ? 200 : 503);
   }
   if (p === '/api/plans' && m === 'GET') return json({ plans: PLANS, paid_enabled: !!(env.STRIPE_SECRET_KEY || env.PAYMENT_LINK_PRO) });
   if (p === '/api/stripe/webhook' && m === 'POST') {
@@ -320,6 +358,21 @@ async function api(req, env, ctx, url) {
     await env.DB.prepare('UPDATE claims SET redeemed_at=? WHERE token_hash=? AND redeemed_at IS NULL').bind(now(), c.token_hash).run();
     const key = await newKey(env, c.account_id); await audit(env, c.account_id, 'key.issued', 'claim');
     return json({ status: 'ready', plan: c.plan, account_id: c.account_id, api_key: key });
+  }
+  if (p === '/api/enterprise' && m === 'POST') {
+    await rateLimit(env, 'ent:' + ip, 5, 3600);
+    const b = await readJson(req);
+    if (b.website) return json({ ok: true });
+    const name = str(b.name, 120, 'name', true);
+    const email = str(b.email, 254, 'email', true);
+    if (!EMAIL_RE.test(email)) throw new HttpError(422, 'Enter a valid email address');
+    const company = str(b.company, 120, 'company');
+    const message = str(b.message, 4000, 'message', true);
+    await env.DB.prepare(INQUIRY_DDL).run();
+    const id = 'inq_' + rand(8);
+    await env.DB.prepare('INSERT INTO enterprise_inquiries (id,at,name,email,company,message,status) VALUES (?,?,?,?,?,?,?)')
+      .bind(id, now(), name, email.toLowerCase(), company, message, 'new').run();
+    return json({ ok: true, id, note: 'Thanks. This inbox is checked on the next operations pass, not around the clock. We will reply by email.' }, 201);
   }
   // ---- authenticated ----
   const acc = await auth(req, env);
@@ -410,7 +463,7 @@ export default {
       if (status === 500) log({ rid, level: 'error', p: url.pathname, msg: String(e && e.stack || e).slice(0, 800) });
       else log({ rid, m: req.method, p: url.pathname.replace(/\/f\/[a-f0-9]+/, '/f/:id'), s: status });
       const extra = url.pathname.startsWith('/f/') ? cors(req.headers.get('Origin')) : {};
-      return json({ error: status === 500 ? 'Internal error' : e.message, request_id: rid }, status, extra);
+      return json({ error: status === 500 ? 'Internal error' : e.message, request_id: rid }, status, { ...extra, ...(e.headers || {}) });
     }
   },
 };
