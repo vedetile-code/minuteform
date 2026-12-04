@@ -1,0 +1,26 @@
+<form id="contact-form" action="https://minuteform.pages.dev/f/YOUR_FORM_ID" method="POST">
+  <label for="mf-name">Your name</label>
+  <input id="mf-name" name="name" type="text" autocomplete="name">
+  <label for="mf-email">Email</label>
+  <input id="mf-email" name="email" type="email" autocomplete="email" required>
+  <label for="mf-message">Message</label>
+  <textarea id="mf-message" name="message" rows="5" required></textarea>
+  <!-- spam trap: people never see or fill this -->
+  <input type="text" name="_gotcha" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-5000px">
+  <button type="submit">Send &lt;it&gt;</button>
+  <p id="contact-status" role="status"></p>
+</form>
+<script is:inline>
+(function () {
+  var form = document.getElementById('contact-form'), status = document.getElementById('contact-status');
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    status.textContent = 'Sending...';
+    fetch(form.action, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify(Object.fromEntries(new FormData(form))) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (x) { status.textContent = x.ok ? (x.j.message || 'Thanks, we got your message.') : 'Sorry, that failed. Please try again.'; if (x.ok) form.reset(); })
+      .catch(function () { status.textContent = 'Network error. Please try again.'; });
+  });
+})();
+</script>
