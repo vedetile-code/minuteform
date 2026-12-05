@@ -11,6 +11,10 @@
     "license": {
       "name": "MIT",
       "url": "https://github.com/vedetile-code/minuteform"
+    },
+    "x-logo": {
+      "url": "https://minuteform.pages.dev/favicon.svg",
+      "backgroundColor": "#0A0908"
     }
   },
   "servers": [
@@ -301,7 +305,8 @@
           "503": {
             "description": "Database down"
           }
-        }
+        },
+        "security": []
       }
     },
     "/api/health": {
@@ -318,7 +323,8 @@
           "503": {
             "description": "Database down"
           }
-        }
+        },
+        "security": []
       }
     },
     "/api/status": {
@@ -343,7 +349,8 @@
           "503": {
             "description": "Database down"
           }
-        }
+        },
+        "security": []
       }
     },
     "/api/plans": {
@@ -357,7 +364,8 @@
           "200": {
             "description": "Plans"
           }
-        }
+        },
+        "security": []
       }
     },
     "/api/signup": {
@@ -410,7 +418,8 @@
           "429": {
             "description": "Rate limited"
           }
-        }
+        },
+        "security": []
       }
     },
     "/api/checkout": {
@@ -451,7 +460,8 @@
           "429": {
             "description": "Rate limited"
           }
-        }
+        },
+        "security": []
       }
     },
     "/api/claim": {
@@ -491,7 +501,8 @@
           "404": {
             "description": "Unknown claim"
           }
-        }
+        },
+        "security": []
       }
     },
     "/api/enterprise": {
@@ -547,7 +558,8 @@
           "429": {
             "description": "Rate limited"
           }
-        }
+        },
+        "security": []
       }
     },
     "/api/stripe/webhook": {
@@ -565,7 +577,8 @@
           "400": {
             "description": "Invalid signature"
           }
-        }
+        },
+        "security": []
       }
     },
     "/f/{public_id}": {
@@ -648,7 +661,8 @@
               }
             }
           }
-        }
+        },
+        "security": []
       }
     },
     "/api/me": {
@@ -1106,5 +1120,9 @@
         }
       }
     }
+  },
+  "externalDocs": {
+    "description": "Docs",
+    "url": "https://minuteform.pages.dev/docs/"
   }
 }
