@@ -1,6 +1,6 @@
 """Free no-signup micro-tools. register(page, W) adds pages to the site build."""
 CTA = '<p class="small muted" style="margin-top:2rem">Powered by Minuteform, free plan: 1 form, 100 submissions a month, no card. <a href="/signup/">Get a free endpoint</a> · <a href="/docs/">API docs</a> · <a href="https://github.com/vedetile-code/minuteform">Source (MIT)</a></p>'
-RELATED = '<p class="small">More free tools: <a href="/tools/form-generator/">Contact form generator</a> · <a href="/tools/form-tester/">Form endpoint tester</a> · <a href="/tools/honeypot-snippets/">Spam-protection snippets</a> · <a href="/tools/lead-response-calculator/">Lead response calculator</a></p>'
+RELATED = '<p class="small">More free tools: <a href="/tools/migrate/">Form migration tool</a> · <a href="/tools/form-generator/">Contact form generator</a> · <a href="/tools/form-tester/">Form endpoint tester</a> · <a href="/tools/honeypot-snippets/">Spam-protection snippets</a> · <a href="/tools/lead-response-calculator/">Lead response calculator</a></p>'
 FRAMEWORKS = [('html','Plain HTML / GitHub Pages'),('hugo','Hugo'),('jekyll','Jekyll'),('astro','Astro'),('nextjs','Next.js (static export)'),('eleventy','11ty (Eleventy)')]
 
 def register(page, W):
@@ -58,6 +58,7 @@ def register(page, W):
     page('/tools/', 'Free tools for contact forms and lead response | Minuteform',
          'Free, no-signup tools: a contact form generator for static sites, a form endpoint tester, spam-protection snippets and a lead response calculator.',
          W(f'''<section style="border:0"><h1>Free tools</h1><p class="lead">No signup, nothing stored. Built by the people who run Minuteform, a form backend with a free plan.</p><div class="grid">
+<a class="card" href="/tools/migrate/" style="text-decoration:none;color:inherit"><h3>Form migration tool</h3><p>Move a Formspree, Netlify Forms, Getform or Basin form in one paste.</p></a>
 <a class="card" href="/tools/form-generator/" style="text-decoration:none;color:inherit"><h3>Contact form generator</h3><p>Working form code for HTML, Hugo, Jekyll, Astro, Next.js and 11ty.</p></a>
 <a class="card" href="/tools/form-tester/" style="text-decoration:none;color:inherit"><h3>Form endpoint tester</h3><p>Send a test submission and see exactly what came back.</p></a>
 <a class="card" href="/tools/honeypot-snippets/" style="text-decoration:none;color:inherit"><h3>Spam-protection snippets</h3><p>Honeypot and time trap, no CAPTCHA.</p></a>

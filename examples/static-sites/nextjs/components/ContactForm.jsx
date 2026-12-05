@@ -34,7 +34,7 @@ export default function ContactForm() {
       <textarea id="mf-message" name="message" rows="5" required />
       {/* spam trap: hidden from people */}
       <input type="text" name="_gotcha" tabIndex={-1} autoComplete="off" aria-hidden="true" style={{ position: 'absolute', left: '-5000px' }} />
-      <button type="submit">Send &lt;it&gt;</button>
+      <button type="submit">Send message</button>
       <p role="status">{status}</p>
     </form>
   );

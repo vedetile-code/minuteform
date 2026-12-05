@@ -8,6 +8,7 @@ Hosted at **https://minuteform.pages.dev** (Free plan, Pro $19/mo, Agency $59/mo
 - `test/` — `node --test` suite with a D1 shim on `node:sqlite`; Checkout Session creation is tested against [stripe-mock](https://github.com/stripe/stripe-mock).
 - `examples/` — copy-paste intake, export/deletion, and webhook verification samples.
 - OpenAPI: https://minuteform.pages.dev/openapi.json (also `/openapi.yaml`).
+- MCP server (Claude, Cursor, VS Code): [vedetile-code/minuteform-mcp](https://github.com/vedetile-code/minuteform-mcp) · Hugo/Astro/11ty/Jekyll components: [vedetile-code/minuteform-integrations](https://github.com/vedetile-code/minuteform-integrations) · Free [form migration tool](https://minuteform.pages.dev/tools/migrate/) for Formspree, Netlify Forms, Getform and Basin forms.
 
 ```
 python3 build_site.py && npm test              # Node >= 22.5
