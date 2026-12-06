@@ -4,7 +4,8 @@ const OK = ['pitch', 'bluesky', 'telegraph', 'integrations', 'migrate-free', 'do
 try {
   if (!sessionStorage.getItem('mf_src')) {
     const q = new URLSearchParams(location.search); let s = (q.get('src') || q.get('utm_source') || '').toLowerCase();
-    if (!OK.includes(s)) { const p = location.pathname; s = p.startsWith('/integrations/') ? 'integrations' : p.startsWith('/migrate-free') ? 'migrate-free' : p.startsWith('/docs') ? 'docs' : ''; }
+    if (!OK.includes(s)) { try { const h = new URL(document.referrer).hostname; s = /(^|\.)telegra\.ph$/.test(h) ? 'telegraph' : /(^|\.)bsky\.(app|social)$/.test(h) ? 'bluesky' : ''; } catch (e) { s = ''; } }
+    if (!s) { const p = location.pathname; s = p.startsWith('/integrations/') ? 'integrations' : p.startsWith('/migrate-free') ? 'migrate-free' : p.startsWith('/docs') ? 'docs' : ''; }
     if (s) sessionStorage.setItem('mf_src', s);
   }
 } catch (e) { /* storage blocked: attribution is optional */ }

@@ -107,3 +107,19 @@ test('attribution + trust basics: src.js on every page, checkout sends src, pric
   assert.ok(terms.includes('/refunds/'), 'terms link the refund policy');
   for (const p of ['', 'docs/', 'integrations/webflow/', 'migrate-free/']) assert.ok(read(p + 'index.html').includes('/js/src.js'), p + ' has src.js');
 });
+
+test('src.js: whitelisted ?src, referrer mapping for Telegraph and Bluesky, path fallback, first touch wins', () => {
+  const code = fs.readFileSync(new URL('../site-src/js/src.js', import.meta.url), 'utf8');
+  const run = (url, referrer, pre) => { const store = new Map(pre ? [['mf_src', pre]] : []);
+    const u = new URL(url);
+    vm.runInNewContext(code, { sessionStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) }, location: { search: u.search, pathname: u.pathname }, document: { referrer }, URLSearchParams, URL });
+    return store.get('mf_src') || null; };
+  assert.equal(run('https://minuteform.pages.dev/docs/?src=pitch', ''), 'pitch');
+  assert.equal(run('https://minuteform.pages.dev/pricing/?src=evil<script>', ''), null);
+  assert.equal(run('https://minuteform.pages.dev/tools/', 'https://telegra.ph/'), 'telegraph');
+  assert.equal(run('https://minuteform.pages.dev/tools/', 'https://bsky.app/'), 'bluesky');
+  assert.equal(run('https://minuteform.pages.dev/integrations/webflow/', ''), 'integrations');
+  assert.equal(run('https://minuteform.pages.dev/migrate-free/', ''), 'migrate-free');
+  assert.equal(run('https://minuteform.pages.dev/pricing/', 'https://example.com/'), null);
+  assert.equal(run('https://minuteform.pages.dev/pricing/?src=bluesky', '', 'pitch'), 'pitch', 'first touch wins');
+});
