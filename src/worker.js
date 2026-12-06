@@ -155,7 +155,7 @@ async function stripeApi(env, path, params) {
   return j;
 }
 // Acquisition source for checkout attribution. Whitelisted so the Stripe client_reference_id stays [a-z0-9_-] and carries no user input.
-const CHECKOUT_SOURCES = ['pitch', 'bluesky', 'telegraph', 'integrations', 'migrate-free', 'docs', 'direct'];
+const CHECKOUT_SOURCES = ['pitch', 'bluesky', 'telegraph', 'integrations', 'migrate-free', 'docs', 'formcheck', 'direct'];
 function checkoutSource(v) { const s = typeof v === 'string' ? v.trim().toLowerCase() : ''; return CHECKOUT_SOURCES.includes(s) ? s : 'direct'; }
 async function startCheckout(env, plan, accountId, email, srcIn) {
   if (!['pro', 'agency'].includes(plan)) throw new HttpError(400, 'plan must be pro or agency');
@@ -313,6 +313,157 @@ async function recordHealth(env, snap, source) {
   } catch (e) { log({ ev: 'health_record_error', msg: String(e).slice(0, 200) }); }
 }
 
+// ---------- free form checker (/tools/form-check/) ----------
+// Fetches ONE public page server-side and reports its forms. SSRF guards: http(s) on default ports only, no IP literals,
+// no local/internal names, DNS answers (A/AAAA via DoH) must all be public, manual redirects (max 3, each re-checked),
+// 8 s timeout, 600 KB cap, GET only, no cookies or credentials. Nothing about the checked URL is stored.
+const FC_MAX = 600 * 1024, FC_TIMEOUT = 8000, FC_REDIRECTS = 3;
+const FC_UA = 'MinuteformFormCheck/1.0 (+https://minuteform.pages.dev/tools/form-check/)';
+export function isPrivateIp(ip) {
+  ip = String(ip).toLowerCase().replace(/^\[|\]$/g, '');
+  const v4 = ip.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4) {
+    const [a, b, c] = v4.slice(1).map(Number);
+    return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 192 && b === 0 && (c === 0 || c === 2)) ||
+      (a === 198 && (b === 18 || b === 19)) || (a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113) || (a === 192 && b === 88 && c === 99);
+  }
+  if (ip.includes(':')) {
+    if (ip === '::' || ip === '::1') return true;
+    const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/); if (mapped) return isPrivateIp(mapped[1]);
+    if (/^::ffff:/.test(ip) || /^64:ff9b:/.test(ip)) return true;
+    const first = parseInt(ip.split(':')[0] || '0', 16);
+    return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80 || (first & 0xff00) === 0xff00 || first === 0x2001 && ip.startsWith('2001:db8') || first === 0 || first === 0x2002;
+  }
+  return true; // not an IP we understand: treat as unsafe
+}
+export function checkTargetUrl(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) throw new HttpError(400, 'Enter your website address, for example https://example.com/contact/');
+  let s = raw.trim(); if (s.length > 500) throw new HttpError(400, 'URL too long');
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(s)) s = 'https://' + s;
+  let u; try { u = new URL(s); } catch { throw new HttpError(400, 'That does not look like a web address'); }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new HttpError(400, 'Only http and https pages can be checked');
+  if (u.username || u.password) throw new HttpError(400, 'URLs with credentials are not allowed');
+  if (u.port && u.port !== '80' && u.port !== '443') throw new HttpError(400, 'Only the standard web ports (80 and 443) are allowed');
+  const h = u.hostname.toLowerCase().replace(/\.$/, '');
+  if (h.startsWith('[') || /^[\d.]+$/.test(h) || /^0x/i.test(h) || h.includes(':')) throw new HttpError(400, 'Enter a domain name, not an IP address');
+  if (!h.includes('.') || /(^|\.)(localhost|local|internal|intranet|lan|home|corp|localdomain|home\.arpa|arpa|test|invalid|example)$/.test(h)) throw new HttpError(400, 'That host is not a public website');
+  if (h === 'minuteform.pages.dev') throw new HttpError(400, 'Check your own site, not this one');
+  u.hash = ''; return u;
+}
+async function fcResolve(host, doh = 'https://cloudflare-dns.com/dns-query') {
+  const ips = [];
+  for (const type of ['A', 'AAAA']) {
+    const r = await fetch(doh + '?name=' + encodeURIComponent(host) + '&type=' + type, { headers: { Accept: 'application/dns-json' } });
+    if (!r.ok) throw new HttpError(502, 'Could not look up that domain');
+    const j = await r.json();
+    for (const a of j.Answer || []) if (a.type === 1 || a.type === 28) ips.push(a.data);
+  }
+  if (!ips.length) throw new HttpError(422, 'That domain has no web address (DNS lookup found nothing)');
+  if (ips.some(isPrivateIp)) throw new HttpError(400, 'That domain points to a private or reserved address');
+  return ips;
+}
+export async function fetchPublicPage(raw, env = {}) {
+  let u = checkTargetUrl(raw);
+  for (let hop = 0; hop <= FC_REDIRECTS; hop++) {
+    await fcResolve(u.hostname, env.DOH_URL);
+    const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), FC_TIMEOUT);
+    let r;
+    try { r = await fetch(u.toString(), { method: 'GET', redirect: 'manual', signal: ctl.signal, headers: { 'User-Agent': FC_UA, Accept: 'text/html,application/xhtml+xml' } }); }
+    catch (e) { clearTimeout(timer); throw new HttpError(504, ctl.signal.aborted ? 'The page took longer than 8 seconds to respond' : 'Could not reach that page'); }
+    if ([301, 302, 303, 307, 308].includes(r.status)) {
+      clearTimeout(timer); const loc = r.headers.get('Location'); if (!loc) throw new HttpError(502, 'Redirect without a location');
+      u = checkTargetUrl(new URL(loc, u).toString()); continue;
+    }
+    try {
+      const ct = (r.headers.get('Content-Type') || '').toLowerCase();
+      if (!r.ok) throw new HttpError(422, 'The page answered with HTTP ' + r.status);
+      if (ct && !ct.includes('html')) throw new HttpError(422, 'That address is not an HTML page (' + ct.split(';')[0] + ')');
+      const len = Number(r.headers.get('Content-Length') || 0); if (len > FC_MAX * 4) throw new HttpError(413, 'The page is too large to check');
+      const reader = r.body.getReader(); const chunks = []; let size = 0, truncated = false;
+      while (true) { const { done, value } = await reader.read(); if (done) break; size += value.length; chunks.push(value); if (size >= FC_MAX) { truncated = true; try { await reader.cancel(); } catch { } break; } }
+      const buf = new Uint8Array(Math.min(size, FC_MAX)); let o = 0; for (const c of chunks) { const n = Math.min(c.length, buf.length - o); buf.set(c.subarray(0, n), o); o += n; if (o >= buf.length) break; }
+      return { url: u.toString(), html: new TextDecoder().decode(buf), truncated };
+    } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(504, ctl.signal.aborted ? 'The page took longer than 8 seconds to respond' : 'Could not read that page'); }
+    finally { clearTimeout(timer); }
+  }
+  throw new HttpError(422, 'Too many redirects (more than 3)');
+}
+const attrs = (tag) => { const o = {}; for (const m of tag.matchAll(/([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)) { const k = m[1].toLowerCase(); if (!(k in o)) o[k] = m[2] ?? m[3] ?? m[4] ?? ''; } return o; };
+const FC_BACKENDS = [[/formspree\.io/, 'Formspree'], [/getform\.io/, 'Getform'], [/usebasin\.com/, 'Basin'], [/formsubmit\.co/, 'FormSubmit'], [/web3forms\.com/, 'Web3Forms'],
+  [/formkeep\.com/, 'FormKeep'], [/staticforms\.xyz/, 'Static Forms'], [/formcarry\.com/, 'Formcarry'], [/minuteform\.pages\.dev/, 'Minuteform'], [/hsforms|hubspot/, 'HubSpot'],
+  [/docs\.google\.com\/forms/, 'Google Forms'], [/webhook\.site|hooks\.zapier|hook\.\w+\.make\.com/, 'a webhook URL'], [/fabform|formbold|kwesforms|pageclip/, 'a hosted form service']];
+const FC_EMBEDS = [[/jotform\.com/, 'Jotform'], [/typeform\.com/, 'Typeform'], [/docs\.google\.com\/forms|forms\.gle/, 'Google Forms'], [/tally\.so/, 'Tally'], [/hsforms\.(net|com)|js\.hsforms/, 'HubSpot'],
+  [/forms\.office\.com/, 'Microsoft Forms'], [/cognitoforms\.com/, 'Cognito Forms'], [/wufoo\.com/, 'Wufoo'], [/paperform\.co/, 'Paperform'], [/fillout\.com/, 'Fillout'], [/calendly\.com/, 'Calendly (booking)'],
+  [/link\.msgsndr\.com|leadconnectorhq|omnyhub/, 'a CRM form widget'], [/zohopublic|forms\.zohopublic/, 'Zoho Forms']];
+const HP_NAMES = /^(_gotcha|_honey|_honeypot|honeypot|hp|bot-field|botfield|_trap|website_url|url_hp|fax_only|nickname_hp|a_password)$|honeypot|hpot|bot[-_]?check/i;
+export function analyzeForms(html, pageUrl) {
+  const base = new URL(pageUrl); const src = String(html);
+  const page = { captcha: [], embeds: [], mailto_links: 0 };
+  if (/g-recaptcha|www\.google\.com\/recaptcha|recaptcha\/api\.js|grecaptcha/i.test(src)) page.captcha.push('reCAPTCHA');
+  if (/h-captcha|hcaptcha\.com/i.test(src)) page.captcha.push('hCaptcha');
+  if (/cf-turnstile|challenges\.cloudflare\.com\/turnstile/i.test(src)) page.captcha.push('Cloudflare Turnstile');
+  if (/friendly-?captcha|frc-captcha/i.test(src)) page.captcha.push('Friendly Captcha');
+  for (const m of src.matchAll(/<(iframe|script)\b[^>]*\bsrc\s*=\s*["']?([^"'\s>]+)/gi)) for (const [re, name] of FC_EMBEDS) if (re.test(m[2]) && !page.embeds.includes(name)) page.embeds.push(name);
+  page.mailto_links = (src.match(/href\s*=\s*["']?mailto:/gi) || []).length;
+  const platform = /data-netlify|netlify-honeypot/i.test(src) ? 'Netlify Forms' : /class=["'][^"']*\bw-form\b|data-wf-page/i.test(src) ? 'Webflow' : /wpcf7|contact-form-7/i.test(src) ? 'WordPress (Contact Form 7)' :
+    /wpforms/i.test(src) ? 'WordPress (WPForms)' : /gform_wrapper|gravityforms/i.test(src) ? 'WordPress (Gravity Forms)' : /squarespace/i.test(src) ? 'Squarespace' : /framerusercontent|data-framer/i.test(src) ? 'Framer' : /wixstatic|wix\.com/i.test(src) ? 'Wix' : /carrd\.co|_carrd/i.test(src) ? 'Carrd' : null;
+  const forms = [];
+  for (const m of src.matchAll(/<form\b([^>]*)>([\s\S]*?)(?:<\/form>|(?=<form\b)|$)/gi)) {
+    if (forms.length >= 20) break;
+    const a = attrs(m[1]); const inner = m[2].slice(0, 100000);
+    const fields = []; let hidden = 0, honeypot = false, passwordField = false, searchOnly = true;
+    for (const t of inner.matchAll(/<(input|textarea|select)\b([^>]*)>/gi)) {
+      const ta = attrs(t[2]); const type = (t[1].toLowerCase() === 'input' ? (ta.type || 'text') : t[1].toLowerCase()).toLowerCase();
+      if (['submit', 'button', 'image', 'reset'].includes(type)) continue;
+      const name = ta.name || ta.id || ''; const style = (ta.style || '').replace(/\s/g, '').toLowerCase();
+      const hiddenish = type === 'hidden' || /display:none|visibility:hidden|left:-\d{3,}|position:absolute;.*opacity:0/.test(style) || 'aria-hidden' in ta && ta.tabindex === '-1' || ta.tabindex === '-1' && ta.autocomplete === 'off';
+      if (HP_NAMES.test(name) || (hiddenish && type !== 'hidden' && name)) honeypot = true;
+      if (type === 'hidden') { hidden++; continue; }
+      if (type === 'password') passwordField = true;
+      if (!(type === 'search' || /^(q|s|search|query)$/i.test(name))) searchOnly = false;
+      fields.push({ name: name.slice(0, 60), type });
+    }
+    if ('netlify-honeypot' in a) honeypot = true;
+    const rawAction = (a.action || '').trim(); const method = (a.method || 'get').toLowerCase();
+    let action = null, target = 'none', service = null, mailto = false;
+    if (/^mailto:/i.test(rawAction)) { mailto = true; target = 'mailto'; }
+    else if (/^javascript:/i.test(rawAction)) target = 'javascript';
+    else if (rawAction && rawAction !== '#') { try { const au = new URL(rawAction, base); action = au.origin + au.pathname; target = au.host === base.host ? 'same-site' : 'third-party'; for (const [re, n] of FC_BACKENDS) if (re.test(au.host + au.pathname)) { service = n; break; } } catch { target = 'invalid'; } }
+    if (!service && ('data-netlify' in a || /netlify/i.test(a.name || '') && 'data-netlify' in a)) service = 'Netlify Forms';
+    const kind = passwordField ? 'login' : (searchOnly && fields.length <= 2) ? 'search' : fields.some((f) => f.type === 'email') && fields.length === 1 ? 'newsletter' : 'contact';
+    const issues = [], fixes = [];
+    if (kind === 'contact' || kind === 'newsletter') {
+      if (mailto) { issues.push('Uses a mailto: action, so it opens the visitor\'s email app instead of submitting. Many visitors (phones, webmail users) never send it, and nothing is stored.'); fixes.push('Point the form at a form backend endpoint (POST) so every submission is stored and alerted.'); }
+      if (target === 'none' && !service && !platform) { issues.push('No action attribute in the HTML. The form either relies on JavaScript or posts back to this page; check that submissions actually arrive.'); fixes.push('Give the form an explicit action URL and method="POST" so it still works if a script fails to load.'); }
+      if (method === 'get' && !mailto && target !== 'none') { issues.push('Uses GET, which puts what visitors type into the URL (and into server logs and browser history).'); fixes.push('Use method="POST".'); }
+      if (!honeypot && !page.captcha.length) { issues.push('No honeypot field or captcha found in the page HTML, so it may attract spam submissions.'); fixes.push('Add a hidden honeypot field (for example a hidden input named _gotcha); it is invisible to people and catches many bots without a captcha.'); }
+      if (base.protocol === 'http:') { issues.push('The page is served over plain http, so form data can be read in transit.'); fixes.push('Serve the page and the form over https.'); }
+      if (action && action.startsWith('http:')) { issues.push('The form posts to a plain http URL.'); fixes.push('Change the action to an https URL.'); }
+    }
+    forms.push({ kind, method: method.toUpperCase(), action, target, service, mailto, fields: fields.slice(0, 25), field_count: fields.length, hidden_fields: hidden, honeypot, issues, fixes });
+  }
+  const contact = forms.filter((f) => f.kind === 'contact' || f.kind === 'newsletter');
+  const summary = [];
+  if (!forms.length && page.embeds.length) summary.push('No HTML form in the page itself; the form appears to be an embedded widget from ' + page.embeds.join(', ') + '. Submissions live in that provider\'s account, so check who gets notified and how fast.');
+  else if (!forms.length && page.mailto_links) summary.push('No form found, only ' + page.mailto_links + ' mailto link(s). Visitors must open their own email app to contact you; a short form usually converts better on phones.');
+  else if (!forms.length) summary.push('No form found in the page HTML. If your form is rendered by JavaScript after load, this checker cannot see it; try the URL of the contact page itself.');
+  if (contact.some((f) => f.mailto)) summary.push('At least one form only opens an email app (mailto:).');
+  if (contact.length && contact.every((f) => !f.honeypot) && !page.captcha.length) summary.push('No visible spam protection on the contact form(s).');
+  return { page_url: pageUrl, platform, captcha: page.captcha, embeds: page.embeds, mailto_links: page.mailto_links, form_count: forms.length, forms, summary,
+    note: 'Read-only check of the HTML we received. Nothing was submitted. Forms built by JavaScript after page load may not appear.' };
+}
+async function formCheck(req, env, ip) {
+  await rateLimit(env, 'fc:' + (await sha256((env.IP_SALT || '') + ip)).slice(0, 24), 10, 3600);
+  await rateLimit(env, 'fc:all', 1000, 86400);
+  const b = await readJson(req, 4096);
+  const page = await fetchPublicPage(b.url, env);
+  const report = analyzeForms(page.html, page.url); report.truncated = page.truncated;
+  report.next = { text: 'Need a backend for this form? Minuteform free: 1 form, 100 submissions a month, alerts to your phone, no card.', url: (env.SITE_URL || 'https://minuteform.pages.dev') + '/signup/?src=formcheck' };
+  log({ ev: 'form_check', forms: report.form_count, platform: report.platform });
+  return json(report);
+}
+
 async function api(req, env, ctx, url) {
   const p = url.pathname, m = req.method, ip = clientIp(req);
   if (p === '/api/health' || p === '/healthz' || p === '/api/status') {
@@ -330,6 +481,7 @@ async function api(req, env, ctx, url) {
     }
     return json(snap, snap.ok ? 200 : 503);
   }
+  if (p === '/api/form-check' && m === 'POST') return formCheck(req, env, ip);
   if (p === '/api/plans' && m === 'GET') return json({ plans: PLANS, paid_enabled: !!(env.STRIPE_SECRET_KEY || env.PAYMENT_LINK_PRO) });
   if (p === '/api/stripe/webhook' && m === 'POST') {
     const payload = await req.text();
