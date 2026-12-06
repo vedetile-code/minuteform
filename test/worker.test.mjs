@@ -227,3 +227,20 @@ test('enterprise contact: validation, honeypot, and persistence', async () => {
   assert.equal(row.status, 'new');
 });
 
+
+test('checkout attribution: source labels the client_reference_id, unknown/hostile values become direct, claim still redeems', async () => {
+  const e = env();
+  const cases = [['pitch', 'pitch'], ['Migrate-Free', 'migrate-free'], ['bluesky', 'bluesky'], ['telegraph', 'telegraph'], ['integrations', 'integrations'], [undefined, 'direct'], ['evil&x=1', 'direct'], ['clm_x', 'direct'], [42, 'direct']];
+  for (const [src, want] of cases) {
+    const c = await (await call(e, 'POST', '/api/checkout', { body: { plan: 'agency', src } })).json();
+    assert.equal(c.source, want, String(src));
+    assert.match(c.claim, new RegExp('^clm_' + want + '_[A-Za-z0-9]{20,64}$'));
+    const crid = new URL(c.url).searchParams.get('client_reference_id');
+    assert.equal(crid, c.claim); assert.match(crid, /^[A-Za-z0-9_-]{1,200}$/, 'Stripe client_reference_id charset');
+  }
+  const c = await (await call(e, 'POST', '/api/checkout', { body: { plan: 'pro', src: 'pitch' } })).json();
+  const ev = { id: 'evt_attr1', type: 'checkout.session.completed', data: { object: { client_reference_id: c.claim, payment_status: 'paid', customer: 'cus_attr', subscription: 'sub_attr', customer_details: { email: 'a@example.com' } } } };
+  assert.equal((await (await stripeEvent(e, ev)).json()).result, 'fulfilled');
+  const cl = await (await call(e, 'POST', '/api/claim', { body: { claim: c.claim } })).json();
+  assert.equal(cl.status, 'ready'); assert.equal(cl.plan, 'pro');
+});

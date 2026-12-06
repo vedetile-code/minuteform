@@ -94,3 +94,16 @@ test('builder pages: built, in sitemap/llms/integrations index, link to migrate-
     for (const n of ['name', 'email', 'message', '_gotcha']) assert.ok(f.querySelector(`[name="${n}"]`), p + ' field ' + n);
   }
 });
+
+test('attribution + trust basics: src.js on every page, checkout sends src, pricing shows policies and postal address', () => {
+  const pricing = read('pricing/index.html');
+  assert.ok(pricing.includes('/js/src.js') && pricing.includes('/js/checkout.js'));
+  assert.ok(fs.readFileSync(new URL('../site-src/js/checkout.js', import.meta.url), 'utf8').includes('src: currentSrc()'));
+  assert.ok(fs.readFileSync(new URL('../site-src/js/src.js', import.meta.url), 'utf8').includes('mf_src'));
+  for (const href of ['/refunds/', '/terms/', '/privacy/']) assert.ok(pricing.includes(`href="${href}"`), href);
+  assert.ok(pricing.includes('38 Fractious St, Hamilton, Bermuda') && pricing.includes('mailto:'), 'postal address and contact on pricing');
+  const refunds = read('refunds/index.html'), terms = read('terms/index.html');
+  assert.ok(/within 14 days/.test(refunds) && /refund it in full/.test(refunds), '14-day refund');
+  assert.ok(terms.includes('/refunds/'), 'terms link the refund policy');
+  for (const p of ['', 'docs/', 'integrations/webflow/', 'migrate-free/']) assert.ok(read(p + 'index.html').includes('/js/src.js'), p + ' has src.js');
+});

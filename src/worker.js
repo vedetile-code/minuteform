@@ -124,7 +124,8 @@ async function handleStripeEvent(env, ev) {
       accountId = await createAccount(env, { email, company: null, plan, customer: o.customer, subscription: o.subscription });
     }
     if (claim) await env.DB.prepare('UPDATE claims SET account_id=?, fulfilled_at=? WHERE token_hash=?').bind(accountId, now(), claim.token_hash).run();
-    log({ ev: 'fulfilled', plan, account: accountId, claimed: !!claim });
+    const srcM = /^clm_([a-z-]+)_/.exec(o.client_reference_id || '');
+    log({ ev: 'fulfilled', plan, account: accountId, claimed: !!claim, src: srcM ? srcM[1] : null });
     return 'fulfilled';
   }
   if (ev.type === 'customer.subscription.updated' || ev.type === 'customer.subscription.deleted') {
@@ -153,23 +154,30 @@ async function stripeApi(env, path, params) {
   if (!r.ok) { log({ ev: 'stripe_error', status: r.status, type: j.error && j.error.type }); throw new HttpError(502, 'Payment provider error, please retry'); }
   return j;
 }
-async function startCheckout(env, plan, accountId, email) {
+// Acquisition source for checkout attribution. Whitelisted so the Stripe client_reference_id stays [a-z0-9_-] and carries no user input.
+const CHECKOUT_SOURCES = ['pitch', 'bluesky', 'telegraph', 'integrations', 'migrate-free', 'docs', 'direct'];
+function checkoutSource(v) { const s = typeof v === 'string' ? v.trim().toLowerCase() : ''; return CHECKOUT_SOURCES.includes(s) ? s : 'direct'; }
+async function startCheckout(env, plan, accountId, email, srcIn) {
   if (!['pro', 'agency'].includes(plan)) throw new HttpError(400, 'plan must be pro or agency');
-  const claim = 'clm_' + rand(20);
+  const src = checkoutSource(srcIn);
+  // client_reference_id = clm_<source>_<random>: still a one-time claim token (hashed in D1), and Stripe shows the source on the Checkout Session.
+  const claim = 'clm_' + src + '_' + rand(20);
   await env.DB.prepare('INSERT INTO claims (token_hash, plan, account_id, upgrade, created_at) VALUES (?,?,?,?,?)').bind(await sha256(claim), plan, accountId, accountId ? 1 : 0, now()).run();
   const site = env.SITE_URL || 'https://minuteform.pages.dev';
   if (env.STRIPE_SECRET_KEY) {
     const price = plan === 'agency' ? env.PRICE_AGENCY : env.PRICE_PRO;
     const p = { mode: 'subscription', 'line_items[0][price]': price, 'line_items[0][quantity]': '1', client_reference_id: claim,
-      success_url: site + '/welcome/?session_id={CHECKOUT_SESSION_ID}', cancel_url: site + '/pricing/', 'metadata[plan]': plan, allow_promotion_codes: 'true' };
+      success_url: site + '/welcome/?session_id={CHECKOUT_SESSION_ID}', cancel_url: site + '/pricing/', 'metadata[plan]': plan, 'metadata[src]': src, allow_promotion_codes: 'true' };
     if (email) p.customer_email = email;
     const s = await stripeApi(env, '/v1/checkout/sessions', p);
-    return { url: s.url, claim, mode: 'checkout_session' };
+    log({ ev: 'checkout_started', plan, src, mode: 'checkout_session' });
+    return { url: s.url, claim, mode: 'checkout_session', source: src };
   }
   const link = plan === 'agency' ? env.PAYMENT_LINK_AGENCY : env.PAYMENT_LINK_PRO;
   if (!link) throw new HttpError(503, 'Paid plans are not open yet');
   const u = new URL(link); u.searchParams.set('client_reference_id', claim); if (email) u.searchParams.set('prefilled_email', email);
-  return { url: u.toString(), claim, mode: 'payment_link' };
+  log({ ev: 'checkout_started', plan, src, mode: 'payment_link' });
+  return { url: u.toString(), claim, mode: 'payment_link', source: src };
 }
 
 // ---------- intake ----------
@@ -345,7 +353,7 @@ async function api(req, env, ctx, url) {
     const b = await readJson(req); const email = b.email ? str(b.email, 254, 'email') : null;
     if (email && !EMAIL_RE.test(email)) throw new HttpError(422, 'Enter a valid email address');
     let accountId = null; if (req.headers.get('Authorization')) accountId = (await auth(req, env)).id;
-    return json(await startCheckout(env, b.plan, accountId, email));
+    return json(await startCheckout(env, b.plan, accountId, email, b.src));
   }
   if (p === '/api/claim' && m === 'POST') {
     await rateLimit(env, 'claim:' + ip, 60, 3600);

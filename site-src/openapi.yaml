@@ -296,6 +296,17 @@ paths:
                   - agency
                 email:
                   type: string
+                src:
+                  type: string
+                  description: Optional acquisition source, used only to label the Stripe checkout (unknown values count as direct).
+                  enum:
+                  - pitch
+                  - bluesky
+                  - telegraph
+                  - integrations
+                  - migrate-free
+                  - docs
+                  - direct
       responses:
         '200':
           description: Checkout URL and claim token

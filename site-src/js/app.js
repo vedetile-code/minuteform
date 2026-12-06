@@ -1,4 +1,4 @@
-import { api, $, esc, say } from './common.js';
+import { api, $, esc, say, currentSrc } from './common.js';
 let key = sessionStorage.getItem('mf_key'); const main = $('#app');
 const fmt = (t) => new Date(t * 1000).toLocaleString();
 function login() {
@@ -33,7 +33,7 @@ function formCard(f) {
 async function download(path, name) { const r = await fetch(path, { headers: { Authorization: 'Bearer ' + key } }); if (!r.ok) throw new Error('Download failed'); const b = await r.blob(); const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(b), download: name }); a.click(); URL.revokeObjectURL(a.href); }
 function bind() {
   $('#logout').onclick = () => { sessionStorage.removeItem('mf_key'); key = null; login(); };
-  document.querySelectorAll('[data-plan]').forEach((b) => b.onclick = async () => { try { const r = await api('/api/checkout', { method: 'POST', body: { plan: b.dataset.plan }, key }); localStorage.setItem('mf_claim', r.claim); location.href = r.url; } catch (e) { say($('#checkout-msg'), e.message, true); } });
+  document.querySelectorAll('[data-plan]').forEach((b) => b.onclick = async () => { try { const r = await api('/api/checkout', { method: 'POST', body: { plan: b.dataset.plan, src: currentSrc() }, key }); localStorage.setItem('mf_claim', r.claim); location.href = r.url; } catch (e) { say($('#checkout-msg'), e.message, true); } });
   $('#newform').onsubmit = async (e) => { e.preventDefault(); try { await api('/api/forms', { method: 'POST', body: { name: e.target.name.value }, key }); load(); } catch (x) { say($('#nfmsg'), x.message, true); } };
   document.querySelectorAll('#forms .card').forEach((c) => { const id = c.dataset.id, f = c.querySelector('form.edit'), msg = c.querySelector('.msg');
     f.onsubmit = async (e) => { e.preventDefault(); try { await api('/api/forms/' + id, { method: 'PATCH', key, body: { notify: f.notify.value.split(/\s+/).filter(Boolean), ntfy_topic: f.ntfy_topic.value || null, redirect_url: f.redirect_url.value || null, reply_message: f.reply_message.value || null, allowed_origins: f.allowed_origins.value || null, retention_days: +f.retention_days.value } }); say(msg, 'Saved.'); } catch (x) { say(msg, x.message, true); } };

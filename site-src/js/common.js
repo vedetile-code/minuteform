@@ -8,3 +8,5 @@ export async function api(path, { method = 'GET', body, key } = {}) {
 export const $ = (s, el = document) => el.querySelector(s);
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export function say(el, msg, bad) { el.textContent = msg; el.className = bad ? 'err' : 'okc'; }
+
+export function currentSrc() { try { return sessionStorage.getItem('mf_src') || undefined; } catch { return undefined; } }
