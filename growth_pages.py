@@ -3,6 +3,7 @@ import html as H
 from tools_pages import CTA
 RELATED2 = '<p class="small">More free tools: <a href="/tools/migrate/">Form migration tool</a> · <a href="/tools/form-generator/">Contact form generator</a> · <a href="/tools/form-tester/">Form endpoint tester</a> · <a href="/tools/honeypot-snippets/">Spam-protection snippets</a></p>'
 E = H.escape
+SUPPORT = 'timwvedco+minuteform@gmail.com'; OPERATOR = 'Timothy Webb, 38 Fractious St, Hamilton, Bermuda'  # same as build_site.py
 MCP_JSON = '''{
   "mcpServers": {
     "minuteform": {
@@ -39,6 +40,7 @@ def register(page, W):
          'Free tool: paste your existing Formspree, Netlify Forms, Getform or Basin form HTML and get a Minuteform-ready version. Runs in your browser; nothing is uploaded.',
          W(f'''<section style="border:0"><h1>Form migration tool</h1>
 <p class="lead">Paste the form you have today. Get back the same form pointed at Minuteform, with provider-specific bits removed and a list of what changed. It runs entirely in your browser; nothing you paste is sent anywhere.</p>
+<p class="notice small">Would rather have a person do it? The first 20 teams get a <a href="/migrate-free/">free hands-on migration</a>: send us your form HTML and we send back the drop-in version.</p>
 <p class="row small">Load an example: <button class="btn ghost" type="button" data-sample="formspree">Formspree</button> <button class="btn ghost" type="button" data-sample="netlify">Netlify Forms</button> <button class="btn ghost" type="button" data-sample="getform">Getform</button> <button class="btn ghost" type="button" data-sample="basin">Basin</button></p>
 <div class="grid"><div class="card">
 <label for="m-in">Your current form HTML</label><textarea id="m-in" rows="16" spellcheck="false" placeholder="&lt;form action=&quot;https://formspree.io/f/…&quot; method=&quot;POST&quot;&gt; …"></textarea>
@@ -59,6 +61,36 @@ def register(page, W):
 <li><strong>Free plan:</strong> 1 form, 100 submissions a month. Pro is $19/mo, Agency $59/mo (<a href="/pricing/">pricing</a>).</li></ul>
 <p>Next: <a href="/signup/">create a free endpoint</a>, paste it above, then check the result with the <a href="/tools/form-tester/">form tester</a>. Using Hugo, Astro, 11ty or Jekyll? See the <a href="/integrations/static-sites/">drop-in components</a>.</p>
 {RELATED2}{CTA}</section>'''), ['migrate-core.js', 'migrate.js'])
+
+    MIG_SUBJECT = 'Free%20Minuteform%20migration%20request'
+    MIG_BODY = ('Current%20provider%20(Formspree%2C%20Netlify%20Forms%2C%20Getform%20or%20Basin)%3A%20%0D%0A'
+                'Site%20URL%3A%20%0D%0A'
+                'Form%20HTML%20(please%20remove%20any%20API%20keys%2C%20tokens%20or%20passwords)%3A%0D%0A%0D%0A')
+    page('/migrate-free/', 'Free hands-on form migration to Minuteform: first 20 teams',
+         'Switching from Formspree, Netlify Forms, Getform or Basin? The first 20 teams get a free hands-on migration: send your form HTML and get back the drop-in Minuteform version, plus the PARTNER50 code.',
+         W(f'''<section style="border:0"><p class="eyebrow">Limited offer · first 20 teams</p><h1>Free hands-on form migration</h1>
+<p class="lead">Using Formspree, Netlify Forms, Getform or Basin today? Email us your form HTML. We convert it by hand, check it, and send back the drop-in version pointed at your Minuteform endpoint, at no charge.</p>
+<p class="row"><a class="btn" href="mailto:{SUPPORT}?subject={MIG_SUBJECT}&amp;body={MIG_BODY}">Email us your form</a><a class="btn ghost" href="/tools/migrate/">Or try the self-serve tool</a></p>
+<div class="grid">
+<div class="card"><h3>How it works</h3><ol>
+<li>Email the HTML of your form (and your site URL) using the button above. Remove any API keys, tokens or passwords first.</li>
+<li>We reply with the converted form: new action URL, provider-specific attributes removed, spam trap kept or added, and a short list of what changed.</li>
+<li>You paste it in, send a test, and check it with the <a href="/tools/form-tester/">form tester</a>. If something looks off, tell us and we fix it.</li></ol></div>
+<div class="card"><h3>What you get</h3><ul class="check">
+<li>One free migration per team (up to a few forms; ask if you have more)</li>
+<li>The free plan covers 1 form and 100 submissions a month, no card</li>
+<li>Code <code>PARTNER50</code>: 50% off the first three months of a paid plan at checkout, if you outgrow free (limited redemptions)</li>
+<li>Your form HTML is used only to prepare your migration</li></ul></div></div>
+<h2>Who it suits</h2>
+<p>Static sites and small business sites with a contact or quote form on Formspree, Netlify Forms, Getform or Basin: freelancers and agencies moving client sites, and contractors who want leads pushed to a phone, Slack or Teams within seconds.</p>
+<h2>Honest limits</h2><ul>
+<li><strong>First 20 teams only.</strong> When the 20 spots are used, this page will say so. The self-serve <a href="/tools/migrate/">migration tool</a> stays free either way.</li>
+<li><strong>A person does this by hand.</strong> The inbox is checked on business days, Atlantic/Bermuda time. Expect a reply in a couple of business days. This is not a 24/7 service and not an SLA.</li>
+<li><strong>No file uploads.</strong> Minuteform rejects files. If your form takes attachments, keep your current provider for that form.</li>
+<li><strong>No email notifications yet.</strong> Alerts go to Slack, Microsoft Teams, Discord, Google Chat, phone push (ntfy) or signed webhooks. If you need submissions by email, that is a real gap today.</li>
+<li><strong>No CAPTCHA verification.</strong> Spam control is a honeypot plus rate limits.</li></ul>
+<p class="small muted">Minuteform is operated by {OPERATOR}. Paid plans: Pro $19/mo, Agency $59/mo (<a href="/pricing/">pricing</a>). See the <a href="/security/">security notes</a>, including what we do not claim.</p>
+{RELATED2}</section>'''))
 
     page('/integrations/static-sites/', 'Contact forms for Hugo, Astro, Eleventy and Jekyll | Minuteform',
          'Drop-in, open-source contact form components for Hugo (module + shortcode), Astro, Eleventy (11ty) and Jekyll / GitHub Pages, powered by Minuteform\'s free plan.',

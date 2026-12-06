@@ -53,3 +53,18 @@ test('migrate: Getform with file upload, Basin, script stripping, no form', () =
   assert.ok(b.warnings.some((w) => /no name attribute/.test(w)));
   const n = convert('<p>hello</p>', {}, parse); assert.equal(n.forms, 0); assert.ok(n.warnings[0].includes('No <form>'));
 });
+
+test('migrate-free page: built, linked from homepage and migrate tool, honest, no enterprise claims', () => {
+  const html = read('migrate-free/index.html');
+  assert.ok(read('sitemap.xml').includes('https://minuteform.pages.dev/migrate-free/'));
+  assert.ok(read('index.html').includes('href="/migrate-free/"'));
+  assert.ok(read('tools/migrate/index.html').includes('href="/migrate-free/"'));
+  assert.ok(read('llms.txt').includes('/migrate-free/'));
+  assert.match(html, /first 20 teams/i);
+  assert.match(html, /mailto:timwvedco\+minuteform@gmail\.com\?subject=/);
+  for (const w of ['Formspree', 'Netlify Forms', 'Getform', 'Basin', 'PARTNER50']) assert.ok(html.includes(w), w);
+  // honest: it may only mention SOC 2 / SLA to disclaim them
+  assert.match(html, /not an SLA/);
+  assert.ok(!/SOC ?2|ISO ?27001|99\.\d+%|guarantee/i.test(html), 'no certification or uptime claims');
+  assert.ok(!/<script(?![^>]*src=)[^>]*>/.test(html), 'no inline script');
+});
