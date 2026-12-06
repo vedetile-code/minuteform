@@ -100,6 +100,10 @@ test('API: end to end, CTA carries src=formcheck, rate limit 10/hour per IP, bad
   assert.equal(lim.status, 429); assert.ok(lim.headers.get('Retry-After'));
   const rows = (await e.DB.prepare("SELECT k FROM rate WHERE k LIKE 'fc:%'").all()).results.map((x) => x.k);
   assert.ok(rows.every((k) => !k.includes('198.51')), 'IP is hashed in the rate key');
+  await e.DB.prepare("UPDATE rate SET reset_at = 1 WHERE k LIKE 'fc:%'").run();
+  const orig = Math.random; Math.random = () => 0; try { await post(e, { url: 'good.example.org/contact' }, '198.51.100.10'); } finally { Math.random = orig; }
+  const left = (await e.DB.prepare("SELECT k FROM rate WHERE k LIKE 'fc:%'").all()).results.map((x) => x.k);
+  assert.equal(left.length, 2, 'only fc:all and the new caller remain'); assert.ok(left.includes('fc:all'));
 });
 
 test('page is built, linked, CSP-safe, and src.js knows formcheck', () => {

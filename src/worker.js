@@ -456,6 +456,7 @@ export function analyzeForms(html, pageUrl) {
 async function formCheck(req, env, ip) {
   await rateLimit(env, 'fc:' + (await sha256((env.IP_SALT || '') + ip)).slice(0, 24), 10, 3600);
   await rateLimit(env, 'fc:all', 1000, 86400);
+  if (Math.random() < 0.2) await env.DB.prepare("DELETE FROM rate WHERE k LIKE 'fc:%' AND k <> 'fc:all' AND reset_at < ?").bind(now()).run(); // expired limiter rows (hashed IPs) are not kept
   const b = await readJson(req, 4096);
   const page = await fetchPublicPage(b.url, env);
   const report = analyzeForms(page.html, page.url); report.truncated = page.truncated;
