@@ -68,3 +68,29 @@ test('migrate-free page: built, linked from homepage and migrate tool, honest, n
   assert.ok(!/SOC ?2|ISO ?27001|99\.\d+%|guarantee/i.test(html), 'no certification or uptime claims');
   assert.ok(!/<script(?![^>]*src=)[^>]*>/.test(html), 'no inline script');
 });
+
+test('builder pages: built, in sitemap/llms/integrations index, link to migrate-free, snippet is a valid honeypot form, honest plan notes', () => {
+  const sitemap = read('sitemap.xml'); const llms = read('llms.txt'); const idx = read('integrations/index.html');
+  for (const p of ['carrd', 'framer', 'webflow', 'squarespace']) {
+    const html = read(`integrations/${p}/index.html`);
+    assert.ok(sitemap.includes(`https://minuteform.pages.dev/integrations/${p}/`), p + ' sitemap');
+    assert.ok(llms.includes(`/integrations/${p}`), p + ' llms');
+    assert.ok(idx.includes(`/integrations/${p}/`), p + ' index');
+    assert.ok(html.includes('href="/migrate-free/"'), p + ' migrate-free link');
+    assert.ok(!/<script(?![^>]*src=)[^>]*>/.test(html.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/g, '')), p + ' inline script');
+    assert.ok(!/SOC ?2|ISO ?27001|99\.\d+%|guarantee/i.test(html), p + ' no certification/uptime claims');
+    assert.match(html, /No file uploads/); assert.match(html, /Alerts, not email/);
+  }
+  assert.match(read('integrations/carrd/index.html'), /Pro Plus/);
+  assert.match(read('integrations/webflow/index.html'), /bypasses Webflow/);
+  assert.match(read('integrations/framer/index.html'), /2xx/);
+  for (const p of ['carrd', 'webflow', 'squarespace']) {
+    const m = read(`integrations/${p}/index.html`).match(/<pre><code>([\s\S]*?)<\/code><\/pre>/);
+    assert.ok(m, p + ' snippet');
+    const doc = parse(m[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
+    const f = doc.querySelector('form');
+    assert.equal(f.getAttribute('method'), 'POST');
+    assert.match(f.getAttribute('action'), /^https:\/\/minuteform\.pages\.dev\/f\/YOUR_FORM_ID$/);
+    for (const n of ['name', 'email', 'message', '_gotcha']) assert.ok(f.querySelector(`[name="${n}"]`), p + ' field ' + n);
+  }
+});
