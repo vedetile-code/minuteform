@@ -23,7 +23,7 @@ def tested(rows):
     return f'<h2>What we tested</h2><p>On {TESTED} we sent the same kind of request each builder sends to a live Minuteform form (a throwaway account, deleted afterwards) and checked what came back and what was stored. We have not opened the builders\' own editors, so follow the vendor\'s own help page for the exact clicks, which can change.</p><table><thead><tr><th>Request</th><th>Result</th></tr></thead><tbody>{body}</tbody></table>'
 def src(links):
     return '<p class="small muted">Platform details come from: ' + ' · '.join(f'<a href="{u}" rel="noopener">{E(t)}</a>' for t, u in links) + '. Vendors change plans and menus, so check them before you rely on this.</p>'
-RELATED = '<p class="small">Other builders: <a href="/integrations/carrd/">Carrd</a> · <a href="/integrations/framer/">Framer</a> · <a href="/integrations/webflow/">Webflow</a> · <a href="/integrations/squarespace/">Squarespace</a> · <a href="/integrations/static-sites/">Hugo, Astro, 11ty, Jekyll</a></p>'
+RELATED = '<p class="small">Other builders: <a href="/integrations/wordpress/">WordPress</a> · <a href="/integrations/carrd/">Carrd</a> · <a href="/integrations/framer/">Framer</a> · <a href="/integrations/webflow/">Webflow</a> · <a href="/integrations/squarespace/">Squarespace</a> · <a href="/integrations/static-sites/">Hugo, Astro, 11ty, Jekyll</a></p>'
 
 def register(page, W):
     # ---------- Carrd
@@ -106,4 +106,22 @@ def register(page, W):
 {tested([('Form-encoded POST with name, email, message and an empty _gotcha, from a squarespace.com origin', '303 redirect to the form\'s redirect URL; submission stored'), ('Same POST with _gotcha filled in', 'looks like success, but nothing is stored')])}
 {LIMITS}{migrate_box('Squarespace')}
 {src([('Squarespace: Add custom code with code blocks', 'https://support.squarespace.com/hc/en-us/articles/206543167-Add-custom-code-to-a-page-with-code-blocks')])}
+{RELATED}{CTA}</section>'''))
+    # ---------- WordPress (round 8, 7 Dec 2026)
+    page('/integrations/wordpress/', 'WordPress contact form to Slack, Teams or your phone (Custom HTML block, no plugin) | Minuteform',
+         'Send a WordPress contact form to Minuteform with the core Custom HTML block: no form plugin. Who can use it (the unfiltered_html capability), a tested snippet and honest limits.',
+         W(f'''<section style="border:0"><p class="eyebrow">Integration · WordPress</p><h1>WordPress contact form to Minuteform, no plugin</h1>
+<p class="lead">WordPress's core Custom HTML block can hold a plain HTML form. Point that form at a Minuteform endpoint and each submission is stored and pushed to your phone, Slack or Teams within seconds, without installing a form plugin.</p>
+<div class="notice"><strong>Who can do this, plainly:</strong> WordPress only keeps form fields in a Custom HTML block for users with the <code>unfiltered_html</code> capability. On a normal single-site install, Administrators and Editors have it. If you lack it (for example as a Contributor), WordPress runs the block through <code>wp_kses()</code> when you save, which strips disallowed tags. On a Multisite network only Super Admins have <code>unfiltered_html</code>.</div>
+<p>First, create a free form on the <a href="/signup/">signup page</a> and copy its form ID. In the form's settings in Minuteform, set a redirect URL (a thank-you page on your WordPress site) so visitors come back to you after sending.</p>
+<h2>Steps (block editor)</h2><ol>
+<li>Edit the page that should hold the form. Click the block inserter, or type <code>/html</code> in a new paragraph and press Enter, to add a <em>Custom HTML</em> block.</li>
+<li>Click <em>Edit HTML</em>, paste the form below and replace <code>YOUR_FORM_ID</code>. Press <em>Update</em>.</li>
+<li>Save or publish the page, open the live page and send yourself a test message.</li></ol>
+<pre><code>{E(HTML_FORM)}</code></pre>
+<p class="small">Your theme's CSS styles the inputs. The honeypot field sits off-screen so people never see it; bots that fill it get a normal-looking response and nothing is stored.</p>
+<h2>What we tested</h2><p>On 7 Dec 2026 we sent the request this form sends to a live Minuteform form (a throwaway account, deleted afterwards). We did not open a WordPress editor for this test, so follow WordPress's own help page for the exact clicks, which can change between versions.</p><table><thead><tr><th>Request</th><th>Result</th></tr></thead><tbody><tr><td>Form-encoded POST with name, email, message and an empty _gotcha, from a WordPress site origin</td><td>303 redirect to the form's redirect URL; submission stored</td></tr><tr><td>Same POST with _gotcha filled in</td><td>looks like success (303), but nothing is stored</td></tr></tbody></table>
+<h2>Already using a form plugin?</h2><p>Keep it if it emails you reliably. Minuteform is for when you want each lead pushed to a phone or a team chat as it arrives. Not sure where your current form sends? Paste your page into the free <a href="/tools/form-check/?src=integrations">form checker</a>; it only reads the page.</p>
+{LIMITS}{migrate_box('WordPress')}
+{src([('WordPress: Custom HTML block', 'https://wordpress.org/documentation/article/custom-html/'), ('WordPress: Roles and Capabilities (unfiltered_html)', 'https://wordpress.org/documentation/article/roles-and-capabilities/')])}
 {RELATED}{CTA}</section>'''))

@@ -71,7 +71,7 @@ test('migrate-free page: built, linked from homepage and migrate tool, honest, n
 
 test('builder pages: built, in sitemap/llms/integrations index, link to migrate-free, snippet is a valid honeypot form, honest plan notes', () => {
   const sitemap = read('sitemap.xml'); const llms = read('llms.txt'); const idx = read('integrations/index.html');
-  for (const p of ['carrd', 'framer', 'webflow', 'squarespace']) {
+  for (const p of ['carrd', 'framer', 'webflow', 'squarespace', 'wordpress']) {
     const html = read(`integrations/${p}/index.html`);
     assert.ok(sitemap.includes(`https://minuteform.pages.dev/integrations/${p}/`), p + ' sitemap');
     assert.ok(llms.includes(`/integrations/${p}`), p + ' llms');
@@ -84,7 +84,8 @@ test('builder pages: built, in sitemap/llms/integrations index, link to migrate-
   assert.match(read('integrations/carrd/index.html'), /Pro Plus/);
   assert.match(read('integrations/webflow/index.html'), /bypasses Webflow/);
   assert.match(read('integrations/framer/index.html'), /2xx/);
-  for (const p of ['carrd', 'webflow', 'squarespace']) {
+  assert.match(read('integrations/wordpress/index.html'), /unfiltered_html/);
+  for (const p of ['carrd', 'webflow', 'squarespace', 'wordpress']) {
     const m = read(`integrations/${p}/index.html`).match(/<pre><code>([\s\S]*?)<\/code><\/pre>/);
     assert.ok(m, p + ' snippet');
     const doc = parse(m[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
