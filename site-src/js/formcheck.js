@@ -2,6 +2,20 @@
 const f = document.getElementById('fc'), status = document.getElementById('fc-status'), out = document.getElementById('fc-out');
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
 const TARGET = { 'same-site': 'posts to your own site', 'third-party': 'posts to another site', none: 'has no action in the HTML (JavaScript or same-page post)', mailto: 'opens the visitor\'s email app (mailto:)', javascript: 'is handled by JavaScript', invalid: 'has an invalid action URL' };
+// V9.1 conversion path (6 Dec 2026): after the report, one next step matched to what was found.
+const GUIDES = { Webflow: 'webflow', Framer: 'framer', Squarespace: 'squarespace', Carrd: 'carrd', 'Netlify Forms': 'static-sites', 'WordPress (Contact Form 7)': 'wordpress', 'WordPress (WPForms)': 'wordpress', 'WordPress (Gravity Forms)': 'wordpress' };
+const MIGRATE = /formspree|netlify|getform|basin/i;
+function nextStep(r) {
+  const box = el('div', null, 'card'); box.style.marginTop = '1rem'; box.id = 'fc-next';
+  const issues = r.forms.reduce((n, fm) => n + fm.issues.length, 0);
+  box.appendChild(el('h3', issues ? `Fix ${issues === 1 ? 'this' : 'these'} with a form backend that alerts you` : 'Want to know the moment a lead arrives?'));
+  box.appendChild(el('p', 'Minuteform stores each submission and pushes it to your phone (free ntfy app), Slack or Teams within seconds. Free for 1 form and 100 submissions a month, no card.', 'small'));
+  const links = el('p'); const add = (text, href, cls) => { const a = el('a', text, cls); a.href = href; links.appendChild(a); links.appendChild(document.createTextNode(' ')); };
+  add('Get a free endpoint', '/signup/?src=formcheck', 'btn');
+  const g = GUIDES[r.platform]; if (g) add(`${r.platform.replace(/ \(.*\)/, '')} setup guide`, `/integrations/${g}/?src=formcheck`);
+  if (r.forms.some((fm) => MIGRATE.test(fm.service || ''))) add('Free hands-on migration', '/migrate-free/?src=formcheck');
+  box.appendChild(links); return box;
+}
 function render(r) {
   out.textContent = '';
   const card = el('div', null, 'card'); out.appendChild(card);
@@ -20,7 +34,8 @@ function render(r) {
     card.appendChild(box);
   });
   card.appendChild(el('p', r.note + (r.truncated ? ' Only the first 600 KB of the page was read.' : ''), 'small muted'));
-  if (r.next) { const p = el('p', null, 'small'); p.appendChild(document.createTextNode(r.next.text + ' ')); const a = el('a', 'Get a free endpoint'); a.href = '/signup/?src=formcheck'; p.appendChild(a); card.appendChild(p); }
+  if (r.form_count) card.appendChild(nextStep(r));
+  else if (r.next) { const p = el('p', null, 'small'); p.appendChild(document.createTextNode(r.next.text + ' ')); const a = el('a', 'Get a free endpoint'); a.href = '/signup/?src=formcheck'; p.appendChild(a); card.appendChild(p); }
 }
 f.addEventListener('submit', async (ev) => {
   ev.preventDefault(); out.textContent = ''; const url = f.url.value.trim();
