@@ -209,15 +209,20 @@ async function parseSubmission(req) {
   if (data.email && !EMAIL_RE.test(data.email)) throw new HttpError(422, 'The email address looks invalid');
   return { data, honeypot };
 }
+function brandPrefix(form) {
+  const b = form && form.plan === 'agency' && form.acc_company ? String(form.acc_company).trim() : '';
+  return b ? `[${b}] ` : '';
+}
 function formatFor(target, form, data, subId) {
   const lines = Object.entries(data).map(([k, v]) => `${k}: ${v}`).join('\n');
-  const title = `New lead on ${form.name}`;
+  const brand = form && form.plan === 'agency' && form.acc_company ? String(form.acc_company).trim() : '';
+  const title = `${brandPrefix(form)}New lead on ${form.name}`;
   const h = new URL(target).hostname;
   if (h === 'hooks.slack.com') return { text: `*${title}*\n${lines}` };
   if (h.endsWith('discord.com') || h.endsWith('discordapp.com')) return { content: `**${title}**\n${lines}`.slice(0, 1990) };
   if (h === 'chat.googleapis.com') return { text: `*${title}*\n${lines}` };
   if (h.endsWith('.webhook.office.com') || h.endsWith('logic.azure.com') || h.endsWith('powerplatform.com')) return { '@type': 'MessageCard', '@context': 'https://schema.org/extensions', summary: title, title, text: lines.replace(/\n/g, '<br>') };
-  return { event: 'submission.created', id: subId, form: { id: form.public_id, name: form.name }, created_at: now(), data };
+  return { event: 'submission.created', id: subId, ...(brand ? { brand } : {}), form: { id: form.public_id, name: form.name }, created_at: now(), data };
 }
 export async function notify(env, form, data, subId) {
   let targets = []; try { targets = JSON.parse(form.notify_json || '[]'); } catch { }
@@ -230,13 +235,13 @@ export async function notify(env, form, data, subId) {
     await env.DB.prepare('INSERT INTO deliveries (submission_id,target,status,at) VALUES (?,?,?,?)').bind(subId, new URL(url).hostname, status, now()).run();
     return status;
   });
-  if (form.ntfy_topic) jobs.push(fetch('https://ntfy.sh/' + encodeURIComponent(form.ntfy_topic), { method: 'POST', body: Object.entries(data).map(([k, v]) => `${k}: ${v}`).join('\n').slice(0, 3500), headers: { Title: `New lead: ${form.name}`.slice(0, 200), Priority: 'high', Tags: 'zap' }, signal: AbortSignal.timeout(8000) }).then((r) => r.status).catch(() => 0));
+  if (form.ntfy_topic) jobs.push(fetch('https://ntfy.sh/' + encodeURIComponent(form.ntfy_topic), { method: 'POST', body: Object.entries(data).map(([k, v]) => `${k}: ${v}`).join('\n').slice(0, 3500), headers: { Title: `${brandPrefix(form)}New lead: ${form.name}`.slice(0, 200), Priority: 'high', Tags: 'zap' }, signal: AbortSignal.timeout(8000) }).then((r) => r.status).catch(() => 0));
   const res = await Promise.all(jobs);
   await env.DB.prepare('UPDATE submissions SET notified=? WHERE id=?').bind(res.filter((s) => s >= 200 && s < 300).length, subId).run();
   return res;
 }
 async function intake(req, env, ctx, publicId) {
-  const form = await env.DB.prepare('SELECT f.*, a.plan, a.status AS acc_status, a.usage_month, a.usage_count FROM forms f JOIN accounts a ON a.id=f.account_id WHERE f.public_id=?').bind(publicId).first();
+  const form = await env.DB.prepare('SELECT f.*, a.plan, a.status AS acc_status, a.usage_month, a.usage_count, a.company AS acc_company FROM forms f JOIN accounts a ON a.id=f.account_id WHERE f.public_id=?').bind(publicId).first();
   if (!form || !form.enabled || form.acc_status === 'deleted') throw new HttpError(404, 'Form not found');
   const origin = req.headers.get('Origin');
   if (form.allowed_origins && origin) { const ok = form.allowed_origins.split(',').map((s) => s.trim()).includes(origin); if (!ok) throw new HttpError(403, 'Origin not allowed for this form'); }
@@ -539,6 +544,14 @@ async function api(req, env, ctx, url) {
   const acc = await auth(req, env);
   await rateLimit(env, 'api:' + acc.id, 300, 60);
   if (p === '/api/me' && m === 'GET') return json({ account: publicAccount(acc), billing_portal: env.BILLING_PORTAL_URL || null });
+  if (p === '/api/me' && m === 'PATCH') {
+    const b = await readJson(req);
+    const company = b.company !== undefined ? str(b.company, 120, 'company') : acc.company;
+    await env.DB.prepare('UPDATE accounts SET company=?, updated_at=? WHERE id=?').bind(company, now(), acc.id).run();
+    await audit(env, acc.id, 'account.updated', 'company');
+    const updated = await env.DB.prepare('SELECT * FROM accounts WHERE id=?').bind(acc.id).first();
+    return json({ account: publicAccount(updated) });
+  }
   if (p === '/api/keys/rotate' && m === 'POST') { const key = await newKey(env, acc.id); await audit(env, acc.id, 'key.rotated'); return json({ api_key: key }); }
   if (p === '/api/audit' && m === 'GET') { const r = await env.DB.prepare('SELECT at, action, detail FROM audit WHERE account_id=? ORDER BY id DESC LIMIT 200').bind(acc.id).all(); return json({ events: r.results }); }
   if (p === '/api/forms' && m === 'GET') { const r = await env.DB.prepare('SELECT * FROM forms WHERE account_id=? ORDER BY created_at').bind(acc.id).all(); return json({ forms: r.results.map((f) => publicForm(f, env)) }); }
@@ -565,7 +578,7 @@ async function api(req, env, ctx, url) {
     if (m === 'DELETE') { await env.DB.batch([env.DB.prepare('DELETE FROM submissions WHERE form_id=?').bind(f.id), env.DB.prepare('DELETE FROM forms WHERE id=?').bind(f.id)]); await audit(env, acc.id, 'form.deleted', f.id); return json({ deleted: true }); }
   }
   if ((mm = p.match(/^\/api\/forms\/(frm_[a-f0-9]{16})\/test$/)) && m === 'POST') {
-    const f = await ownForm(env, acc, mm[1]); const res = await notify(env, f, { name: 'Test lead', message: 'This is a test from Minuteform.' }, 'sub_test');
+    const f = await ownForm(env, acc, mm[1]); const res = await notify(env, { ...f, plan: acc.plan, acc_company: acc.company }, { name: 'Test lead', message: 'This is a test from Minuteform.' }, 'sub_test');
     return json({ delivered: res });
   }
   if ((mm = p.match(/^\/api\/forms\/(frm_[a-f0-9]{16})\/submissions(\.csv|\.json)?$/))) {
