@@ -123,3 +123,13 @@ test('Agency plan white-label branding prefixes alert titles and supports PATCH 
   assert.ok(slack && slack.body.text.startsWith('*[Acme Web Agency] New lead on Client Quote Form*'), 'Slack alert branded');
   assert.ok(hook && hook.body.brand === 'Acme Web Agency', 'Webhook payload includes agency brand');
 });
+
+test('3 high-intent WP troubleshooting pages are built, in sitemap, CSP-safe, and link to plugin', () => {
+  const sitemap = readFile(new URL('sitemap.xml', pub));
+  for (const slug of ['fix-cf7-not-sending-emails', 'wpforms-slack-sms-without-zapier', 'agency-white-label-forms']) {
+    const html = readFile(new URL(slug + '/index.html', pub));
+    assert.ok(sitemap.includes(`https://minuteform.pages.dev/${slug}/`), slug + ' in sitemap');
+    assert.ok(html.includes('/wordpress/') && html.includes('/downloads/minuteform-lead-alerts.zip'), slug + ' links to plugin');
+    assert.ok(!/<script(?![^>]*src=)[^>]*>/.test(html.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/g, '')), slug + ' CSP-safe');
+  }
+});
