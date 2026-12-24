@@ -3,13 +3,13 @@
  * Plugin Name: Minuteform Lead Alerts
  * Plugin URI: https://minuteform.pages.dev/wordpress/
  * Description: Forward WordPress form submissions to Slack, Microsoft Teams, Discord, Google Chat, phone push (ntfy), or webhooks in seconds. Includes Agency White-Label Mode and the [minuteform] shortcode.
- * Version: 1.0.0
+ * Version: 1.0.1
  * Requires at least: 5.8
  * Requires PHP: 7.4
  * Author: Minuteform
  * Author URI: https://minuteform.pages.dev/
- * License: MIT
- * License URI: https://opensource.org/licenses/MIT
+ * License: GPLv2 or later
+ * License URI: https://www.gnu.org/licenses/gpl-2.0.html
  * Text Domain: minuteform-lead-alerts
  */
 
@@ -17,7 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'MINUTEFORM_LEAD_ALERTS_VERSION', '1.0.0' );
+define( 'MINUTEFORM_LEAD_ALERTS_VERSION', '1.0.1' );
 define( 'MINUTEFORM_LEAD_ALERTS_OPTION', 'minuteform_lead_alerts_options' );
 define( 'MINUTEFORM_LEAD_ALERTS_BASENAME', plugin_basename( __FILE__ ) );
 
@@ -43,6 +43,7 @@ if ( ! class_exists( 'Minuteform_Lead_Alerts' ) ) {
 			add_filter( 'plugin_action_links_' . MINUTEFORM_LEAD_ALERTS_BASENAME, array( $this, 'add_settings_link' ) );
 
 			add_shortcode( 'minuteform', array( $this, 'render_shortcode' ) );
+			add_action( 'wp_enqueue_scripts', array( $this, 'register_styles' ) );
 
 			$options = $this->get_options();
 			if ( ! empty( $options['auto_forward'] ) && ! empty( $options['endpoint_url'] ) ) {
@@ -57,6 +58,18 @@ if ( ! class_exists( 'Minuteform_Lead_Alerts' ) ) {
 				// Elementor Pro Forms
 				add_action( 'elementor_pro/forms/new_record', array( $this, 'handle_elementor' ), 10, 2 );
 			}
+		}
+
+		/**
+		 * Register the shortcode form stylesheet.
+		 */
+		public function register_styles() {
+			wp_enqueue_style(
+				'minuteform-lead-alerts',
+				plugins_url( 'minuteform-lead-alerts.css', __FILE__ ),
+				array(),
+				MINUTEFORM_LEAD_ALERTS_VERSION
+			);
 		}
 
 		/**
@@ -329,7 +342,7 @@ if ( ! class_exists( 'Minuteform_Lead_Alerts' ) ) {
 									foreach ( $detected as $plugin_label => $active ) {
 										$parts[] = esc_html( $plugin_label ) . ' (' . ( $active ? 'active' : 'not active' ) . ')';
 									}
-									echo implode( ' &middot; ', $parts ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+									echo wp_kses( implode( ' &middot; ', $parts ), array() );
 									?>
 								</p>
 							</td>
@@ -762,14 +775,6 @@ if ( ! class_exists( 'Minuteform_Lead_Alerts' ) ) {
 
 			ob_start();
 			?>
-			<style>
-			.mf-lead-form{display:grid;gap:12px;max-width:520px}
-			.mf-lead-form label{display:block;font-weight:600;margin-bottom:4px}
-			.mf-lead-form input,.mf-lead-form textarea{width:100%;padding:10px 12px;border:1px solid #cbd5e1;border-radius:6px;font:inherit;box-sizing:border-box}
-			.mf-lead-form button{justify-self:start;padding:10px 18px;border:0;border-radius:6px;background:#0f172a;color:#fff;font:inherit;font-weight:600;cursor:pointer}
-			.mf-lead-form button:hover{opacity:.92}
-			.mf-lead-form .mf-hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
-			</style>
 			<form class="mf-lead-form <?php echo esc_attr( $extra_cls ); ?>" action="<?php echo esc_url( $endpoint ); ?>" method="POST" data-mf-success="<?php echo esc_attr( $atts['success'] ); ?>"<?php echo '' !== $redirect ? ' data-mf-redirect="' . esc_attr( $redirect ) . '"' : ''; ?>>
 				<div>
 					<label for="<?php echo esc_attr( $prefix . '-name' ); ?>">Name</label>

@@ -1,0 +1,6 @@
+.mf-lead-form{display:grid;gap:12px;max-width:520px}
+.mf-lead-form label{display:block;font-weight:600;margin-bottom:4px}
+.mf-lead-form input,.mf-lead-form textarea{width:100%;padding:10px 12px;border:1px solid #cbd5e1;border-radius:6px;font:inherit;box-sizing:border-box}
+.mf-lead-form button{justify-self:start;padding:10px 18px;border:0;border-radius:6px;background:#0f172a;color:#fff;font:inherit;font-weight:600;cursor:pointer}
+.mf-lead-form button:hover{opacity:.92}
+.mf-lead-form .mf-hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
