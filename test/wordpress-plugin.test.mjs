@@ -65,6 +65,8 @@ test('build_site.py packages a valid installable zip at public/downloads/minutef
   const out = execFileSync('python3', ['-c', 'import sys, zipfile, json; z=zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; print(json.dumps(sorted(z.namelist())))', zipPath], { encoding: 'utf8' });
   const names = JSON.parse(out);
   assert.deepEqual(names, [
+    'minuteform-lead-alerts/license.txt',
+    'minuteform-lead-alerts/minuteform-lead-alerts.css',
     'minuteform-lead-alerts/minuteform-lead-alerts.php',
     'minuteform-lead-alerts/readme.txt',
     'minuteform-lead-alerts/uninstall.php',
